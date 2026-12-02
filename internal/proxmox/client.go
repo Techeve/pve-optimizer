@@ -188,6 +188,63 @@ type Options struct {
 	BandwidthLimits map[string]json.RawMessage `json:"bwlimit"`
 }
 
+// UnmarshalJSON liest "bwlimit" in beiden Formen, die Proxmox liefert: als
+// Objekt ({"default": 153600}) und als Eigenschaftsliste in einer
+// Zeichenkette ("default=153600,restore=51200"). Proxmox VE 9 liefert die
+// Zeichenkette.
+func (o *Options) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		BandwidthLimits json.RawMessage `json:"bwlimit"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	limits, err := parseBandwidthLimits(raw.BandwidthLimits)
+	if err != nil {
+		return fmt.Errorf("bwlimit: %w", err)
+	}
+	o.BandwidthLimits = limits
+	return nil
+}
+
+func parseBandwidthLimits(data json.RawMessage) (map[string]json.RawMessage, error) {
+	if len(data) == 0 || string(data) == "null" {
+		return nil, nil
+	}
+	if data[0] == '{' {
+		var limits map[string]json.RawMessage
+		err := json.Unmarshal(data, &limits)
+		return limits, err
+	}
+	var text string
+	if err := json.Unmarshal(data, &text); err != nil {
+		return nil, err
+	}
+	return parsePropertyString(text)
+}
+
+// parsePropertyString zerlegt "key=wert,key=wert". Jeder Wert wird als
+// JSON-Zeichenkette abgelegt, wie ihn auch die Objektform liefern kann.
+func parsePropertyString(text string) (map[string]json.RawMessage, error) {
+	limits := map[string]json.RawMessage{}
+	for _, part := range strings.Split(text, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		key, value, ok := strings.Cut(part, "=")
+		if !ok || key == "" || value == "" {
+			return nil, fmt.Errorf("eintrag %q hat nicht die form key=wert", part)
+		}
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		limits[key] = encoded
+	}
+	return limits, nil
+}
+
 // BandwidthOperations sind die Vorgänge, für die Proxmox eine Grenze
 // kennt. "default" gilt für alles, was keine eigene Grenze hat.
 var BandwidthOperations = []string{"restore", "migration", "move", "clone"}
