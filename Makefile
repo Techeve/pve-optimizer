@@ -37,7 +37,7 @@ vulncheck: ## Bekannte Schwachstellen in den Abhängigkeiten
 deb: build-linux ## Debian-Paket (amd64) bauen
 	@cp "bin/$(BINARY)-linux-amd64" bin/$(BINARY)-pkg
 	@PVE_OPTIMIZER_ARCH="amd64" PVE_OPTIMIZER_VERSION="$(VERSION)" \
-		go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.47.0 package \
+		go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2 package \
 		--config packaging/nfpm.yaml --packager deb --target bin/
 	@rm -f bin/$(BINARY)-pkg
 	@ls -lh bin/*.deb
