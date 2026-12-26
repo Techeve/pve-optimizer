@@ -30,7 +30,7 @@ variables:
   LINT_IMAGE: golangci/golangci-lint:v2.16.0-alpine
   # Fest statt latest: Ein neuer Renovate-Stand ändert Gruppen, Branch-Namen
   # und Commit-Texte; das gehört in einen MR, den Renovate selbst anlegt.
-  RENOVATE_IMAGE: renovate/renovate:45.43.9
+  RENOVATE_IMAGE: renovate/renovate:45.44.0
   # Ist das Image einen Patch-Stand älter als die go-Zeile der go.mod, lädt
   # Go den verlangten Stand nach, statt abzubrechen.
   GOTOOLCHAIN: auto
@@ -207,7 +207,7 @@ packages:deb:
     - cp "bin/pve-optimizer-linux-amd64" bin/pve-optimizer-pkg
     - export PVE_OPTIMIZER_ARCH="amd64"
     - export PVE_OPTIMIZER_VERSION="$DEB_VERSION"
-    - go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.47.0 package --config packaging/nfpm.yaml --packager deb --target bin/
+    - go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2 package --config packaging/nfpm.yaml --packager deb --target bin/
     - rm -f bin/pve-optimizer-pkg
     - ls -lh bin/*.deb
   artifacts:
