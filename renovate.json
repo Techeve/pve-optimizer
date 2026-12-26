@@ -1,0 +1,171 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":dependencyDashboard",
+    ":semanticCommits"
+  ],
+  "timezone": "Europe/Berlin",
+  "baseBranchPatterns": [
+    "develop",
+    "main"
+  ],
+  "enabledManagers": [
+    "gomod",
+    "gitlabci",
+    "custom.regex",
+    "dockerfile"
+  ],
+  "labels": [
+    "dependencies"
+  ],
+  "semanticCommitType": "chore",
+  "semanticCommitScope": "deps",
+  "prHourlyLimit": 0,
+  "postUpdateOptions": [
+    "gomodTidy",
+    "gomodUpdateImportPaths"
+  ],
+  "platformAutomerge": true,
+  "automerge": true,
+  "minimumReleaseAge": "7 days",
+  "internalChecksFilter": "strict",
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "description": "Sicherheitsupdates ohne Wartezeit, im selben MR wie die übrigen Produkt-Abhängigkeiten. Kein automerge hier: Es überstimmte die Regel für Majors.",
+    "labels": [
+      "dependencies",
+      "security"
+    ],
+    "commitMessageSuffix": "[security]",
+    "minimumReleaseAge": null,
+    "semanticCommitType": "fix",
+    "groupName": "Produkt-Abhängigkeiten",
+    "groupSlug": "produkt"
+  },
+  "packageRules": [
+    {
+      "description": "Werkzeuge für Bau und Prüfung, auch Majors: chore(deps), kein Release.",
+      "matchManagers": [
+        "gitlabci",
+        "custom.regex"
+      ],
+      "groupName": "Werkzeuge",
+      "groupSlug": "werkzeuge"
+    },
+    {
+      "description": "Was im Paket steckt: fix(deps), ein gemeinsamer MR.",
+      "matchManagers": [
+        "gomod",
+        "dockerfile"
+      ],
+      "semanticCommitType": "fix",
+      "groupName": "Produkt-Abhängigkeiten",
+      "groupSlug": "produkt"
+    },
+    {
+      "description": "Einziger Fall für einen Haken im Dependency Dashboard: Majors direkter Go-Module und Basis-Images. Sie ändern meist die Schnittstelle, der Code muss mitziehen.",
+      "matchManagers": [
+        "gomod",
+        "dockerfile"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "automerge": false,
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Renovate selbst und der Paketbau laufen in keiner MR-Pipeline mit. Grüne Tests sagen über ihre Majors nichts aus.",
+      "matchDepNames": [
+        "renovate/renovate",
+        "goreleaser/nfpm",
+        "github.com/goreleaser/nfpm/v2"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "automerge": false,
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Indirekte Go-Module: config:recommended schaltet sie ab, sie tragen aber genauso Lücken. Ihre Majors kommen mit dem Modul, das sie einbindet; einzeln anheben lässt Go sie nicht.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDepTypes": [
+        "indirect"
+      ],
+      "enabled": true
+    },
+    {
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDepTypes": [
+        "indirect"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Go ohne Wartezeit: Die Patch-Stände tragen die Sicherheitskorrekturen der Standardbibliothek. bump hebt die go-Zeile der go.mod an, von allein fasst Renovate sie nicht an.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDepNames": [
+        "go"
+      ],
+      "rangeStrategy": "bump",
+      "minimumReleaseAge": null
+    },
+    {
+      "description": "Neue Go-Minor: go.mod und Images in einem eigenen MR, damit ein Linter, der sie noch nicht kennt, nicht die übrigen Updates aufhält.",
+      "matchDepNames": [
+        "go",
+        "golang"
+      ],
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "semanticCommitType": "fix",
+      "groupName": "Go",
+      "groupSlug": "go",
+      "minimumReleaseAge": null
+    },
+    {
+      "description": "Eigene Images: Renovate hat in registry.techeve.de keinen Lesezugang.",
+      "matchPackageNames": [
+        "registry.techeve.de/**"
+      ],
+      "enabled": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Images in den *_IMAGE-Variablen der .gitlab-ci.yml. Feste image:-Zeilen liest der Manager gitlabci.",
+      "managerFilePatterns": [
+        "/^\\.gitlab-ci\\.yml$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)[ \\t]*[A-Z_]+_IMAGE:[ \\t]+(?<depName>[^\\s:]+):(?<currentValue>[^\\s#]+)"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Go-Werkzeuge, die per go run oder go install mit fester Version laufen (nfpm, golangci-lint, govulncheck).",
+      "managerFilePatterns": [
+        "/^\\.gitlab-ci\\.yml$/",
+        "/^Makefile$/"
+      ],
+      "matchStrings": [
+        "go (?:run|install) (?<depName>[^\\s@]+?)/cmd/[a-z-]+@(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "go"
+    }
+  ]
+}

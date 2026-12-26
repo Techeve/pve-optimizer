@@ -1,7 +1,7 @@
 # pve-optimizer — GitLab CI/CD
 #
 # Ablauf:
-#   check    MR-Regeln: Ziel main nur aus develop; Commit-Messages müssen
+#   check    MR-Regeln: Ziel main nur aus develop und renovate/*; Commit-Messages müssen
 #            Conventional Commits sein (feat:/fix:/refactor:/...)
 #   test     go vet/test, golangci-lint, govulncheck
 #   build    Linux-Binaries (amd64/arm64) — der Dienst läuft auf Proxmox
@@ -15,14 +15,25 @@
 #
 # Merge Requests nach main sind nur mergebar, wenn die Pipeline grün ist.
 
-stages: [check, test, build, release, deploy]
+stages: [check, test, build, release, deploy, maintenance]
 
 default:
   tags: [docker]
+  # Mergt Renovate zweimal kurz nacheinander, löst der neue Stand die laufende
+  # Pipeline ab und veröffentlicht beides zusammen.
+  interruptible: true
 
 variables:
-  GO_IMAGE: golang:1-alpine
-  LINT_IMAGE: golangci/golangci-lint:v2.12-alpine
+  # Feste Major/Minor statt gleitender Tags: Ein Toolchain-Wechsel gehört in
+  # den Diff, nicht in den Zufall eines neuen Image-Stands.
+  GO_IMAGE: golang:1.27-alpine
+  LINT_IMAGE: golangci/golangci-lint:v2.16.0-alpine
+  # Fest statt latest: Ein neuer Renovate-Stand ändert Gruppen, Branch-Namen
+  # und Commit-Texte; das gehört in einen MR, den Renovate selbst anlegt.
+  RENOVATE_IMAGE: renovate/renovate:45.43.9
+  # Ist das Image einen Patch-Stand älter als die go-Zeile der go.mod, lädt
+  # Go den verlangten Stand nach, statt abzubrechen.
+  GOTOOLCHAIN: auto
   # Volle Historie + Tags: die Versionsermittlung braucht beides.
   GIT_DEPTH: "0"
   GOMODCACHE: $CI_PROJECT_DIR/.cache/go-mod
@@ -34,11 +45,25 @@ variables:
 
 workflow:
   rules:
+    # Renovate-Lauf: vor der Duplikat-Regel, sonst fiele er bei offenem MR aus.
+    - if: $RENOVATE_BOT == "true"
+    # Werkzeug-Updates von Renovate ändern nichts am Paket, der MR hat sie geprüft.
+    # Eine eigene Pipeline auf main käme nur einem laufenden Release in die Quere.
+    - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TITLE =~ /^Merge branch 'renovate\/(main-)?(major-)?werkzeuge/
+      when: never
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
       when: never
     - if: $CI_COMMIT_BRANCH
     - if: $CI_COMMIT_TAG
+
+# Im Renovate-Lauf arbeitet nur der Job renovate; die Updates selbst prüft die
+# Pipeline ihrer MRs. Jobs, die sonst auf develop liefen, binden diese Regel ein.
+.kein-bot:
+  rules:
+    - if: $RENOVATE_BOT == "true"
+      when: never
+    - when: on_success
 
 .go-cache: &go-cache
   key: go-$CI_DEFAULT_BRANCH
@@ -46,7 +71,8 @@ workflow:
 
 ## ---- check -------------------------------------------------------------------
 
-# Workflow-Regel des Projekts: In main fließt Code nur aus develop.
+# Workflow-Regel des Projekts: In main fließt Code nur aus develop, dazu die
+# Updates von Renovate, damit ein Release nicht an Unfertigem auf develop hängt.
 check:mr-source:
   stage: check
   image: alpine:3
@@ -54,12 +80,16 @@ check:mr-source:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"
   script:
     - |
-      if [ "$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME" != "develop" ]; then
-        echo "FEHLER: Merge Requests nach main sind nur aus develop erlaubt."
-        echo "Quelle dieses MR: $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"
-        exit 1
-      fi
-      echo "OK: MR kommt aus develop."
+      case "$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME" in
+        develop | renovate/*)
+          echo "OK: MR kommt aus $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME."
+          ;;
+        *)
+          echo "FEHLER: Merge Requests nach main sind nur aus develop und renovate/* erlaubt."
+          echo "Quelle dieses MR: $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"
+          exit 1
+          ;;
+      esac
 
 # Commit-Messages müssen Conventional Commits sein — daraus entstehen
 # Versionsnummer und Changelog.
@@ -85,6 +115,7 @@ check:commits:
 ## ---- test ----------------------------------------------------------------------
 
 backend:
+  extends: .kein-bot
   stage: test
   image: $GO_IMAGE
   cache: *go-cache
@@ -93,6 +124,7 @@ backend:
     - go test ./...
 
 lint:
+  extends: .kein-bot
   stage: test
   image: $LINT_IMAGE
   cache: *go-cache
@@ -100,6 +132,7 @@ lint:
     - golangci-lint run ./...
 
 govulncheck:
+  extends: .kein-bot
   stage: test
   image: $GO_IMAGE
   cache: *go-cache
@@ -185,6 +218,7 @@ packages:deb:
 
 release:
   stage: release
+  interruptible: false
   image: registry.gitlab.com/gitlab-org/release-cli:latest
   needs: [version, binaries, packages:deb]
   rules:
@@ -253,6 +287,7 @@ release:
 # GPG_KEY (Default repo@techeve.de).
 deploy:apt:
   stage: deploy
+  interruptible: false
   image: debian:bookworm-slim
   needs: [version, packages:deb, release]
   rules:
@@ -322,3 +357,34 @@ docs-deploy:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   script:
     - docs-deploy
+
+## ---- maintenance ---------------------------------------------------------------
+
+# Renovate (renovate.json) läuft einmal je Woche über den Zeitplan „Renovate“
+# mit RENOVATE_BOT=true, oder von Hand über „Pipeline starten“. Er legt die
+# Updates als MRs an und stellt sie auf „mergen, sobald die Pipeline grün ist“.
+# RENOVATE_TOKEN ist ein Project Access Token (Maintainer; api, write_repository).
+renovate:
+  stage: maintenance
+  image: $RENOVATE_IMAGE
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $RENOVATE_BOT == "true"
+    - if: $CI_PIPELINE_SOURCE == "web" && $RENOVATE_BOT == "true"
+  cache: []
+  interruptible: false
+  variables:
+    RENOVATE_PLATFORM: gitlab
+    RENOVATE_ENDPOINT: $CI_API_V4_URL
+    RENOVATE_AUTODISCOVER: "false"
+    RENOVATE_REPOSITORIES: $CI_PROJECT_PATH
+    # Globale Optionen, in renovate.json unzulässig.
+    RENOVATE_ONBOARDING: "false"
+    RENOVATE_REQUIRE_CONFIG: "optional"
+    LOG_LEVEL: info
+  script:
+    - |
+      if [ -z "$RENOVATE_TOKEN" ]; then
+        echo "FEHLER: CI-Variable RENOVATE_TOKEN fehlt (api + write_repository)."
+        exit 1
+      fi
+    - renovate
