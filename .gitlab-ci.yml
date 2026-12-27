@@ -54,6 +54,9 @@ workflow:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
       when: never
+    # Renovates Branches prüft die Pipeline ihres MRs; die des Branches liefe doppelt.
+    - if: $CI_COMMIT_BRANCH =~ /^renovate\//
+      when: never
     - if: $CI_COMMIT_BRANCH
     - if: $CI_COMMIT_TAG
 
