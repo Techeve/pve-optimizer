@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.8.2 — 2026-12-26
+
+### 🐛 Bugfixes
+
+- **deps**: mit Go 1.27.5 bauen (09345b29)
+- bwlimit auch als Eigenschaftsliste lesen (21c377a0)
+
+### 🔧 Sonstiges
+
+- **deploy**: SBOM zu jedem Paket ins Repository laden (128c81e0)
+- **release**: v0.8.1 — VERSION & Changelog aktualisiert [skip ci] (1fdf5dc4)
+- Doku-Site unter doc.techeve.de/pve-optimizer (4cf70881)
+- Renovate einmal je Woche, Updates bei grüner Pipeline bis ins Release (52cd0ef5)
+
 ## v0.8.1 — 2026-09-21
 
 ### 🐛 Bugfixes
