@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -34,6 +35,22 @@ type Client interface {
 	// UpdateGuestConfig schreibt die übergebenen Felder in die
 	// Konfiguration des Gastes.
 	UpdateGuestConfig(ctx context.Context, node string, kind Kind, vmid int, fields map[string]string) error
+	// GuestFirewallOptions liefert die Firewall-Optionen eines Gastes.
+	GuestFirewallOptions(ctx context.Context, node string, kind Kind, vmid int) (FirewallOptions, error)
+	// UpdateGuestFirewallOptions schreibt die übergebenen Firewall-Optionen
+	// eines Gastes.
+	UpdateGuestFirewallOptions(ctx context.Context, node string, kind Kind, vmid int, fields map[string]string) error
+	// GuestFirewallRules liefert alle Firewall-Regeln eines Gastes in ihrer
+	// aktuellen Reihenfolge.
+	GuestFirewallRules(ctx context.Context, node string, kind Kind, vmid int) ([]FirewallRule, error)
+	// AddGuestFirewallRule legt eine neue Firewall-Regel an einem Gast an.
+	// Proxmox fügt neue Regeln immer an Position 0 (ganz oben) ein.
+	AddGuestFirewallRule(ctx context.Context, node string, kind Kind, vmid int, fields map[string]string) error
+	// MoveGuestFirewallRule verschiebt die Firewall-Regel von pos nach moveto.
+	// Ist moveto >= Anzahl der Regeln, hängt Proxmox sie ans Ende an.
+	MoveGuestFirewallRule(ctx context.Context, node string, kind Kind, vmid int, pos, moveto int) error
+	// DeleteGuestFirewallRule löscht die Firewall-Regel an Position pos.
+	DeleteGuestFirewallRule(ctx context.Context, node string, kind Kind, vmid int, pos int) error
 	// NotBackedUp liefert die Gäste, die kein Sicherungsauftrag erfasst.
 	NotBackedUp(ctx context.Context) ([]Guest, error)
 	// Options liefert die Rechenzentrums-Einstellungen.
@@ -286,6 +303,45 @@ type Guest struct {
 	// Template kennzeichnet Vorlagen. Die laufen nie und zählen nirgends
 	// mit.
 	Template int `json:"template"`
+	// Tags sind die Proxmox-Tags des Gastes, durch Semikolon getrennt.
+	Tags string `json:"tags"`
+}
+
+// TagList zerlegt die Tags eines Gastes in bereinigte Kleinbuchstaben.
+func (g Guest) TagList() []string {
+	if strings.TrimSpace(g.Tags) == "" {
+		return nil
+	}
+	var out []string
+	for _, raw := range strings.Split(g.Tags, ";") {
+		tag := strings.ToLower(strings.TrimSpace(raw))
+		if tag != "" {
+			out = append(out, tag)
+		}
+	}
+	return out
+}
+
+// FirewallOptions sind die Optionen aus /firewall/options eines Gastes.
+// Zeiger unterscheiden "nicht gesetzt" von explizit 0.
+type FirewallOptions struct {
+	Enable    *int   `json:"enable"`
+	PolicyIn  string `json:"policy_in"`
+	PolicyOut string `json:"policy_out"`
+	MACFilter *int   `json:"macfilter"`
+	IPFilter  *int   `json:"ipfilter"`
+	DHCP      *int   `json:"dhcp"`
+	NDP       *int   `json:"ndp"`
+	RADV      *int   `json:"radv"`
+}
+
+// FirewallRule ist eine einzelne Regel aus /firewall/rules eines Gastes.
+type FirewallRule struct {
+	Pos     int    `json:"pos"`
+	Type    string `json:"type"`
+	Action  string `json:"action"`
+	Enable  int    `json:"enable"`
+	Comment string `json:"comment"`
 }
 
 // Running meldet, ob der Gast läuft — und keine Vorlage ist.
@@ -354,5 +410,17 @@ func decodeConfig(raw map[string]json.RawMessage) map[string]string {
 // guestPath ist der API-Pfad zur Konfiguration eines Gastes. Die Gastart
 // ist dabei das Pfadsegment — "qemu" oder "lxc".
 func guestPath(node string, kind Kind, vmid int) string {
-	return fmt.Sprintf("/nodes/%s/%s/%d/config", node, kind, vmid)
+	return fmt.Sprintf("/nodes/%s/%s/%d/config", url.PathEscape(node), kind, vmid)
+}
+
+func guestFirewallOptionsPath(node string, kind Kind, vmid int) string {
+	return fmt.Sprintf("/nodes/%s/%s/%d/firewall/options", url.PathEscape(node), kind, vmid)
+}
+
+func guestFirewallRulesPath(node string, kind Kind, vmid int) string {
+	return fmt.Sprintf("/nodes/%s/%s/%d/firewall/rules", url.PathEscape(node), kind, vmid)
+}
+
+func guestFirewallRulePath(node string, kind Kind, vmid int, pos int) string {
+	return fmt.Sprintf("/nodes/%s/%s/%d/firewall/rules/%d", url.PathEscape(node), kind, vmid, pos)
 }

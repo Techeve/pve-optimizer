@@ -634,3 +634,55 @@ func TestBerichtOhneNodeWirdAbgewiesen(t *testing.T) {
 		})
 	}
 }
+
+func TestFirewallTagsKonfigurationUndProbelauf(t *testing.T) {
+	path := writeConfig(t, `
+dry_run: true
+defaults:
+  mbps_rd: 200
+firewall_tags:
+  mode: enforce
+  remove_untagged: true
+  tags:
+    iso-hetzner:
+      group: iso-hetz-voll
+      policy_in: DROP
+      policy_out: DROP
+      macfilter: true
+      ipfilter: true
+    vm-isoliert:
+      group: vmnetz-isoliert
+      policy_in: DROP
+`)
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	settings, err := cfg.FirewallTagsFor("vmh03")
+	if err != nil {
+		t.Fatalf("FirewallTagsFor() = %v", err)
+	}
+	if settings.Mode != mode.Report {
+		t.Errorf("Mode = %q, erwartet %q bei dry_run", settings.Mode, mode.Report)
+	}
+	if len(settings.Tags) != 2 {
+		t.Errorf("Tags = %d, erwartet 2", len(settings.Tags))
+	}
+}
+
+func TestFirewallTagsTippfehlerWirdAbgewiesen(t *testing.T) {
+	path := writeConfig(t, `
+defaults:
+  mbps_rd: 200
+firewall_tags:
+  mode: enforce
+  unbekanntes_feld: true
+  tags:
+    isoliert:
+      group: vmnetz-isoliert
+`)
+	if _, err := Load(path); err == nil {
+		t.Fatal("Load() nahm unbekannten schlüssel in firewall_tags an")
+	}
+}

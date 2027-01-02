@@ -245,6 +245,47 @@ rules:
 # services.json im Verzeichnis von "state_file" oben.
 
 # ---------------------------------------------------------------------------
+# Firewall-Tags (automatische Sicherheitsgruppen per Proxmox-Tag)
+# ---------------------------------------------------------------------------
+#
+# Ordnet Proxmox-Tags an VMs und Containern zentrale Sicherheitsgruppen
+# (Rechenzentrum → Firewall → Sicherheitsgruppen) und Gast-Optionen zu.
+#
+# Pro Cluster können beliebig viele Tags angelegt werden — jeder setzt eine
+# andere Sicherheitsgruppe. Ein einzelner Gast darf höchstens EINEN dieser
+# Firewall-Tags tragen; bei mehreren überspringt pve-optimizer den Gast mit
+# einer Warnung.
+#
+# Eigene Ausnahmen in der VM (z. B. Port 80/443 rein oder NAS raus) bleiben
+# immer erhalten: Die verwaltete Gruppe wird am Ende angehängt und mit dem
+# Kommentar "pve-optimizer:tag=<tag>" markiert.
+#
+# firewall_tags:
+#   mode: enforce           # off | report | enforce
+#   remove_untagged: true   # verwaltete Gruppe entfernen, wenn Tag wegfällt
+#   tags:
+#     iso-hetzner:
+#       group: iso-hetz-voll
+#       policy_in: DROP
+#       policy_out: DROP
+#       macfilter: true
+#       ipfilter: true
+#       dhcp: false
+#       ndp: false
+#       radv: false
+#       ensure_nic_firewall: true
+#     vm-isoliert:
+#       group: vmnetz-isoliert
+#       policy_in: DROP
+#       macfilter: true
+#       ensure_nic_firewall: true
+#     vm-web:
+#       group: vmnetz-web
+#       policy_in: DROP
+#       macfilter: true
+#       ensure_nic_firewall: true
+
+# ---------------------------------------------------------------------------
 # Mailzugang
 # ---------------------------------------------------------------------------
 #

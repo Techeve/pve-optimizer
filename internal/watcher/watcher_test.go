@@ -71,6 +71,25 @@ func (f *fakeClient) UpdateGuestConfig(
 	return nil
 }
 
+func (f *fakeClient) GuestFirewallOptions(context.Context, string, proxmox.Kind, int) (proxmox.FirewallOptions, error) {
+	return proxmox.FirewallOptions{}, nil
+}
+func (f *fakeClient) UpdateGuestFirewallOptions(context.Context, string, proxmox.Kind, int, map[string]string) error {
+	return nil
+}
+func (f *fakeClient) GuestFirewallRules(context.Context, string, proxmox.Kind, int) ([]proxmox.FirewallRule, error) {
+	return nil, nil
+}
+func (f *fakeClient) AddGuestFirewallRule(context.Context, string, proxmox.Kind, int, map[string]string) error {
+	return nil
+}
+func (f *fakeClient) MoveGuestFirewallRule(context.Context, string, proxmox.Kind, int, int, int) error {
+	return nil
+}
+func (f *fakeClient) DeleteGuestFirewallRule(context.Context, string, proxmox.Kind, int, int) error {
+	return nil
+}
+
 func testConfig(t *testing.T, dryRun bool) *config.Config {
 	t.Helper()
 	return &config.Config{

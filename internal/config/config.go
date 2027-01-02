@@ -15,6 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"pve-optimizer/internal/advice"
+	"pve-optimizer/internal/firewall"
 	"pve-optimizer/internal/limits"
 	"pve-optimizer/internal/mail"
 	"pve-optimizer/internal/mode"
@@ -85,6 +86,10 @@ type Config struct {
 	// haben.
 	Report yaml.Node `yaml:"report"`
 
+	// FirewallTags weist Gästen anhand von Proxmox-Tags automatisch
+	// Sicherheitsgruppen und Firewall-Optionen zu.
+	FirewallTags yaml.Node `yaml:"firewall_tags"`
+
 	// Nodes weicht davon ab, je Node. Genannt wird nur, was anders ist.
 	Nodes map[string]NodeSettings `yaml:"nodes"`
 }
@@ -92,13 +97,14 @@ type Config struct {
 // Node ist die Abweichung eines einzelnen Nodes. Alles, was hier fehlt,
 // gilt so, wie es clusterweit eingestellt ist.
 type NodeSettings struct {
-	Rules    map[string]yaml.Node      `yaml:"rules"`
-	Defaults limits.Profile            `yaml:"defaults"`
-	Pools    map[string]limits.Profile `yaml:"pools"`
-	Services yaml.Node                 `yaml:"services"`
-	Advice   map[string]yaml.Node      `yaml:"advice"`
-	Mail     yaml.Node                 `yaml:"mail"`
-	Report   yaml.Node                 `yaml:"report"`
+	Rules        map[string]yaml.Node      `yaml:"rules"`
+	Defaults     limits.Profile            `yaml:"defaults"`
+	Pools        map[string]limits.Profile `yaml:"pools"`
+	Services     yaml.Node                 `yaml:"services"`
+	Advice       map[string]yaml.Node      `yaml:"advice"`
+	Mail         yaml.Node                 `yaml:"mail"`
+	Report       yaml.Node                 `yaml:"report"`
+	FirewallTags yaml.Node                 `yaml:"firewall_tags"`
 }
 
 type API struct {
@@ -206,6 +212,9 @@ func (c *Config) validate() error {
 	if err := c.validateReport(); err != nil {
 		return err
 	}
+	if err := c.validateFirewallTags(); err != nil {
+		return err
+	}
 	if c.Mode == ModeAPI {
 		return c.validateAPI()
 	}
@@ -293,6 +302,20 @@ func (c *Config) validateReport() error {
 	}
 	for node := range c.Nodes {
 		if _, err := c.ReportFor(node); err != nil {
+			return fmt.Errorf("nodes.%s: %w", node, err)
+		}
+	}
+	return nil
+}
+
+// validateFirewallTags baut den Firewall-Tag-Abgleich einmal für jeden
+// genannten Node durch.
+func (c *Config) validateFirewallTags() error {
+	if _, err := c.FirewallTagsFor(""); err != nil {
+		return err
+	}
+	for node := range c.Nodes {
+		if _, err := c.FirewallTagsFor(node); err != nil {
 			return fmt.Errorf("nodes.%s: %w", node, err)
 		}
 	}
@@ -458,6 +481,31 @@ func (c *Config) ReportFor(node string) (report.Settings, error) {
 	}
 	if err := settings.Check(); err != nil {
 		return report.Settings{}, fmt.Errorf("report: %w", err)
+	}
+	return settings, nil
+}
+
+// FirewallTagsFor baut den Firewall-Tag-Abgleich für einen Node: die
+// clusterweite Einstellung, darüber die Abweichung dieses Nodes.
+//
+// Ein Probelauf (dry_run) senkt den Abgleich wie alle anderen Regeln auf
+// "report" ab.
+func (c *Config) FirewallTagsFor(node string) (firewall.Settings, error) {
+	settings := firewall.DefaultSettings()
+	for _, layer := range []yaml.Node{c.FirewallTags, c.Nodes[node].FirewallTags} {
+		if layer.IsZero() {
+			continue
+		}
+		if err := decodeStrict(layer, &settings); err != nil {
+			return firewall.Settings{}, fmt.Errorf("firewall_tags: %w", err)
+		}
+	}
+
+	if c.DryRun && settings.Mode == mode.Enforce {
+		settings.Mode = mode.Report
+	}
+	if err := settings.Check(); err != nil {
+		return firewall.Settings{}, fmt.Errorf("firewall_tags: %w", err)
 	}
 	return settings, nil
 }

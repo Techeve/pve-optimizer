@@ -9,10 +9,12 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"pve-optimizer/internal/advice"
 	"pve-optimizer/internal/config"
+	"pve-optimizer/internal/firewall"
 	"pve-optimizer/internal/mode"
 	"pve-optimizer/internal/proxmox"
 	"pve-optimizer/internal/report"
@@ -74,20 +76,71 @@ func run(configPath string, debug, sweep, check, setup bool) error {
 
 	log.Info("pve-optimizer gestartet", "version", version.Version, "build", version.Build)
 	if sweep {
-		return w.Sweep(ctx)
+		return runSweep(ctx, cfg, w, client, log)
 	}
-	if err := startMonitor(ctx, cfg, log); err != nil {
+
+	var wg sync.WaitGroup
+	if err := startMonitor(ctx, &wg, cfg, log); err != nil {
 		return err
 	}
-	if err := startReport(ctx, cfg, client, log); err != nil {
+	if err := startReport(ctx, &wg, cfg, client, log); err != nil {
 		return err
 	}
-	return w.Run(ctx)
+	if err := startFirewallTags(ctx, &wg, cfg, client, log); err != nil {
+		return err
+	}
+	err = w.Run(ctx)
+	stop()
+	wg.Wait()
+	return err
+}
+
+func runSweep(ctx context.Context, cfg *config.Config, w *watcher.Watcher, client proxmox.Client, log *slog.Logger) error {
+	sweepErr := w.Sweep(ctx)
+	fwSettings, err := cfg.FirewallTagsFor(cfg.MonitoredNode())
+	if err != nil {
+		return err
+	}
+	if fwSettings.Mode != mode.Off {
+		ownNode := func(node string) bool {
+			return !cfg.RestrictedToOwnNode() || node == cfg.Node
+		}
+		if err := firewall.New(fwSettings, ownNode, client, log).SyncOnce(ctx); err != nil {
+			if sweepErr != nil {
+				return fmt.Errorf("%w; firewall-abgleich: %w", sweepErr, err)
+			}
+			return err
+		}
+	}
+	return sweepErr
+}
+
+func startFirewallTags(
+	ctx context.Context, wg *sync.WaitGroup, cfg *config.Config, client proxmox.Client, log *slog.Logger,
+) error {
+	settings, err := cfg.FirewallTagsFor(cfg.MonitoredNode())
+	if err != nil {
+		return err
+	}
+	if settings.Mode == mode.Off {
+		return nil
+	}
+
+	ownNode := func(node string) bool {
+		return !cfg.RestrictedToOwnNode() || node == cfg.Node
+	}
+	syncer := firewall.New(settings, ownNode, client, log)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		syncer.Run(ctx, cfg.PollInterval)
+	}()
+	return nil
 }
 
 // startReport stellt den regelmäßigen Bericht daneben, sofern er
 // eingeschaltet ist und dieser Node ihn verschicken soll.
-func startReport(ctx context.Context, cfg *config.Config, client proxmox.Client, log *slog.Logger) error {
+func startReport(ctx context.Context, wg *sync.WaitGroup, cfg *config.Config, client proxmox.Client, log *slog.Logger) error {
 	settings, err := cfg.ReportFor(cfg.MonitoredNode())
 	if err != nil {
 		return err
@@ -118,7 +171,11 @@ func startReport(ctx context.Context, cfg *config.Config, client proxmox.Client,
 		return nil
 	}
 
-	go reporter.Run(ctx, cfg.PollInterval)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		reporter.Run(ctx, cfg.PollInterval)
+	}()
 	return nil
 }
 
@@ -204,7 +261,7 @@ func runChecks(ctx context.Context, cfg *config.Config, client proxmox.Client) e
 // startMonitor stellt den Dienst-Monitor daneben, sofern er eingeschaltet
 // ist. Er läuft eigenständig: Ein abgestürztes pvestatd soll auch dann
 // wieder hochkommen, wenn gerade die Aufgabenliste klemmt.
-func startMonitor(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
+func startMonitor(ctx context.Context, wg *sync.WaitGroup, cfg *config.Config, log *slog.Logger) error {
 	settings, err := cfg.ServicesFor(cfg.MonitoredNode())
 	if err != nil {
 		return err
@@ -221,7 +278,11 @@ func startMonitor(ctx context.Context, cfg *config.Config, log *slog.Logger) err
 	if err != nil {
 		return err
 	}
-	go monitor.Run(ctx, cfg.PollInterval)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		monitor.Run(ctx, cfg.PollInterval)
+	}()
 	return nil
 }
 
