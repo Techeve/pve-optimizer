@@ -1,14 +1,17 @@
 [Unit]
-Description=pve-optimizer — ergaenzt IO-Begrenzungen neuer Proxmox-VMs
+Description=pve-optimizer — ergaenzt IO-Begrenzungen und Firewall-Gruppen fuer Proxmox-Gaeste
 Documentation=https://gitlab.techeve.de/techeve/pve-optimizer
 After=network-online.target pve-cluster.service
 Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple
 ExecStart=/usr/bin/pve-optimizer -config /etc/pve-optimizer/config.yaml
 Restart=on-failure
 RestartSec=10s
+TimeoutStopSec=30s
 
 # Geheimnisse gehoeren nicht in die Konfiguration, sondern hierhin.
 # Datei mit Rechten 0600 anlegen, je nach Bedarf:
@@ -17,9 +20,30 @@ RestartSec=10s
 #                                    Anmeldung verlangt (Dienst-Monitor)
 EnvironmentFile=-/etc/pve-optimizer/secret.env
 
+# Zustandsdateien unter /var/lib/pve-optimizer, nur fuer root/Gruppe lesbar.
 StateDirectory=pve-optimizer
+StateDirectoryMode=0750
+UMask=0027
+
+# Ressourcen-Grenzen, damit ein Problem im Dienst nie den Proxmox-Host stoert.
+# pvesh (Perl) braucht kurzzeitig ~170 MB Peak, daher 512M Puffer.
+MemoryMax=512M
+CPUQuota=50%
+
+# Systemd-Haertung (kompatibel mit pvesh/Perl, systemctl und /etc/pve).
 NoNewPrivileges=true
 PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+SystemCallArchitectures=native
 
 # ProtectSystem=full legt /etc read-only — und damit auch /etc/pve, wo die
 # VM-Konfigurationen liegen. Der Dienst startet dann zwar, kann aber nichts
