@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"time"
+
+	"pve-optimizer/internal/atomicfile"
 )
 
 // state merkt sich, wann der letzte Bericht hinausging. Auf der Platte,
@@ -43,24 +44,15 @@ func (s *state) lastSent() time.Time {
 
 func (s *state) setLastSent(when time.Time) { s.LastSent = when.Unix() }
 
-// save schreibt über eine temporäre Datei, damit ein Absturz mitten im
+// save schreibt atomar über eine temporäre Datei, damit ein Absturz mitten im
 // Schreiben keinen halben Stand hinterlässt.
 func (s *state) save() error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
-		return fmt.Errorf("verzeichnis für den bericht anlegen: %w", err)
-	}
-
 	data, err := json.Marshal(s)
 	if err != nil {
 		return fmt.Errorf("zeitpunkt des berichts kodieren: %w", err)
 	}
-
-	temp := s.path + ".tmp"
-	if err := os.WriteFile(temp, data, 0o644); err != nil { //nolint:gosec // der Stand ist kein Geheimnis
-		return fmt.Errorf("zeitpunkt des berichts schreiben: %w", err)
-	}
-	if err := os.Rename(temp, s.path); err != nil {
-		return fmt.Errorf("zeitpunkt des berichts übernehmen: %w", err)
+	if err := atomicfile.Write(s.path, data, 0o640); err != nil {
+		return fmt.Errorf("zeitpunkt des berichts speichern: %w", err)
 	}
 	return nil
 }

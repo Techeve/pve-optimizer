@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"time"
+
+	"pve-optimizer/internal/atomicfile"
 )
 
 // State merkt sich, bis wohin die Aufgabenliste bereits abgearbeitet ist.
@@ -36,24 +37,15 @@ func LoadState(path string) (*State, error) {
 	return &state, nil
 }
 
-// Save schreibt den Stand über eine temporäre Datei, damit ein Absturz
+// Save schreibt den Stand atomar über eine temporäre Datei, damit ein Absturz
 // mitten im Schreiben keine halbe Datei hinterlässt.
 func (s *State) Save(path string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("verzeichnis für den stand anlegen: %w", err)
-	}
-
 	data, err := json.Marshal(s)
 	if err != nil {
 		return fmt.Errorf("stand kodieren: %w", err)
 	}
-
-	temp := path + ".tmp"
-	if err := os.WriteFile(temp, data, 0o644); err != nil { //nolint:gosec // der Stand ist kein Geheimnis
-		return fmt.Errorf("stand schreiben: %w", err)
-	}
-	if err := os.Rename(temp, path); err != nil {
-		return fmt.Errorf("stand übernehmen: %w", err)
+	if err := atomicfile.Write(path, data, 0o640); err != nil {
+		return fmt.Errorf("stand speichern: %w", err)
 	}
 	return nil
 }

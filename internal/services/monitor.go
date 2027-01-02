@@ -62,6 +62,9 @@ func (s Settings) Check() error {
 		if unit == "" {
 			return fmt.Errorf("units enthält einen leeren eintrag")
 		}
+		if strings.HasPrefix(unit, "-") || strings.ContainsAny(unit, " \t\r\n") {
+			return fmt.Errorf("units enthält einen ungültigen unit-namen %q", unit)
+		}
 	}
 	if s.RestartLimit < 1 {
 		return fmt.Errorf("restart_limit muss mindestens 1 sein, ist %d", s.RestartLimit)

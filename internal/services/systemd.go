@@ -36,10 +36,17 @@ type systemd interface {
 // fällt daneben nicht ins Gewicht.
 type systemctl struct{}
 
+// systemctlTimeout begrenzt einzelne systemctl-Aufrufe, damit ein
+// hängender D-Bus oder Dienst-Neustart den Monitor nicht dauerhaft blockiert.
+const systemctlTimeout = 30 * time.Second
+
 func (systemctl) Status(ctx context.Context, unit string) (status, error) {
+	callCtx, cancel := context.WithTimeout(ctx, systemctlTimeout)
+	defer cancel()
+
 	// --timestamp=unix liefert "@1789684658" statt einer Datumszeile in
 	// der Sprache des Systems.
-	out, err := exec.CommandContext(ctx, "systemctl", "show", unit,
+	out, err := exec.CommandContext(callCtx, "systemctl", "show", unit,
 		"--timestamp=unix",
 		"-p", "LoadState", "-p", "ActiveState", "-p", "ActiveEnterTimestamp",
 	).Output()
@@ -50,7 +57,10 @@ func (systemctl) Status(ctx context.Context, unit string) (status, error) {
 }
 
 func (systemctl) Restart(ctx context.Context, unit string) error {
-	if out, err := exec.CommandContext(ctx, "systemctl", "restart", unit).CombinedOutput(); err != nil {
+	callCtx, cancel := context.WithTimeout(ctx, systemctlTimeout)
+	defer cancel()
+
+	if out, err := exec.CommandContext(callCtx, "systemctl", "restart", "--", unit).CombinedOutput(); err != nil {
 		return fmt.Errorf("systemctl restart %s: %w: %s", unit, err, strings.TrimSpace(string(out)))
 	}
 	return nil

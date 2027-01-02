@@ -88,3 +88,10 @@ func TestAbsenderAusDemRechnernamen(t *testing.T) {
 		t.Errorf("from = %q, eine eingetragene Adresse hat Vorrang", got)
 	}
 }
+
+func TestZeilenumbruecheInMailFeldernAbgewiesen(t *testing.T) {
+	s := Settings{To: "a@b.de\r\nBcc: evil@x.de", Server: "mail:25"}
+	if err := s.Check("vmh03"); err == nil {
+		t.Fatal("CRLF in mail.to wurde nicht abgewiesen")
+	}
+}

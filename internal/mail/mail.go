@@ -8,6 +8,7 @@
 package mail
 
 import (
+	"crypto/tls"
 	"fmt"
 	"mime"
 	"net"
@@ -15,6 +16,11 @@ import (
 	"sort"
 	"strings"
 	"time"
+)
+
+const (
+	smtpDialTimeout    = 15 * time.Second
+	smtpSessionTimeout = 30 * time.Second
 )
 
 // Settings ist der Zugang zum Mailserver. Er gilt für den ganzen Dienst:
@@ -45,6 +51,15 @@ type Sender interface {
 // die Meldung im Protokoll. Halb ausgefüllt ist dagegen fast immer ein
 // Versehen.
 func (s Settings) Check(host string) error {
+	// Zeilenumbrüche in Adress- oder Serverfeldern verhindern Header-Injection.
+	for field, val := range map[string]string{
+		"to": s.To, "from": s.From, "server": s.Server, "username": s.Username,
+	} {
+		if strings.ContainsAny(val, "\r\n") {
+			return fmt.Errorf("mail.%s darf keine zeilenumbrüche enthalten", field)
+		}
+	}
+
 	// "from" darf fehlen — die Absenderadresse lässt sich aus dem
 	// Rechnernamen bilden, und ein Pflichtfeld, das immer gleich
 	// ausgefüllt wird, ist nur eine Hürde.
@@ -104,10 +119,64 @@ func (s *smtpSender) Describe() string {
 }
 
 func (s *smtpSender) Send(subject, body string) error {
-	if err := smtp.SendMail(s.settings.Server, s.auth(), s.from, []string{s.settings.To}, s.compose(subject, body)); err != nil {
+	if err := s.sendWithTimeout(s.compose(subject, body)); err != nil {
 		return fmt.Errorf("mail an %s über %s: %w", s.settings.To, s.settings.Server, err)
 	}
 	return nil
+}
+
+// sendWithTimeout ersetzt smtp.SendMail um Verbindungs- und Sitzungsfristen,
+// damit ein nicht erreichbarer Mailserver keine Goroutine dauerhaft blockiert.
+func (s *smtpSender) sendWithTimeout(msg []byte) error {
+	conn, err := net.DialTimeout("tcp", s.settings.Server, smtpDialTimeout)
+	if err != nil {
+		return err
+	}
+	if err := conn.SetDeadline(time.Now().Add(smtpSessionTimeout)); err != nil {
+		_ = conn.Close()
+		return err
+	}
+
+	host, _, err := net.SplitHostPort(s.settings.Server)
+	if err != nil {
+		host = s.settings.Server
+	}
+
+	client, err := smtp.NewClient(conn, host)
+	if err != nil {
+		_ = conn.Close()
+		return err
+	}
+	defer func() { _ = client.Close() }()
+
+	if ok, _ := client.Extension("STARTTLS"); ok {
+		if err := client.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
+			return err
+		}
+	}
+	if auth := s.auth(); auth != nil {
+		if err := client.Auth(auth); err != nil {
+			return err
+		}
+	}
+	if err := client.Mail(s.from); err != nil {
+		return err
+	}
+	if err := client.Rcpt(s.settings.To); err != nil {
+		return err
+	}
+	writer, err := client.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := writer.Write(msg); err != nil {
+		_ = writer.Close()
+		return err
+	}
+	if err := writer.Close(); err != nil {
+		return err
+	}
+	return client.Quit()
 }
 
 // auth bleibt leer, solange kein Benutzer eingetragen ist. net/smtp gibt
